@@ -1,8 +1,14 @@
 {
     "Casting_Rod": {
-        "desc": "iOS 抛竿改为按住蓄力、蓄力环变绿瞬间松手(Perfect Cast),由 agent 的 HoldCastGreen 执行。base(安卓)仍走原 LongPress。注意本节点的 target 由 base 继承下来且必须保留 —— _load_coords 从它取拉杆坐标,HoldCastGreen 也按住这一点。",
+        "desc": "iOS 抛竿改为按住蓄力、蓄力环变绿瞬间松手(Perfect Cast),由 agent 的 HoldCastGreen 执行。base(安卓)仍走原 LongPress。注意本节点的 target 由 base 继承下来且必须保留 —— _load_coords 从它取拉杆坐标,HoldCastGreen 也按住这一点。next/on_error 也要在这里补回:base 已把它们删掉(那个 Casting_Rod↔Move_Forward 自环在安卓上会把 run_task 永久卡死),而 iOS 上 Detect_Took_Bait 是实测有效的判据、这条链继续用;agent 也只在 iOS 端走 run_task(Casting_Rod) 等它返回,安卓端走 Fishing_Cast_Phases 的轮询流程。",
         "action": "Custom",
-        "custom_action": "HoldCastGreen"
+        "custom_action": "HoldCastGreen",
+        "next": [
+            "Detect_Took_Bait"
+        ],
+        "on_error": [
+            "Move_Forward"
+        ]
     },
     "Fishing_PlayCover_Cast": {
         "desc": "[配置] iOS 蓄力抛竿参数。实测:蓄力环是抛竿键外圈的一道弧,半径 95~125(不是按钮本体那圈),按住后颜色循环 橙(色相15)→黄(25)→绿(46),约 1.5~2s 一轮,绿色时环带内亮像素约 6300 个。松手即抛竿 —— 绿色只是完美抛竿加成,不是抛竿的前提。仅 PlayCover 端存在,agent 以本节点是否存在判定「当前是 iOS 端」。",

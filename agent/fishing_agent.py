@@ -53,6 +53,17 @@ _NODE_CAST = "Casting_Rod"
 _NODE_PC_CAST = "Fishing_PlayCover_Cast"
 _NODE_PC_SELL = "Fishing_PlayCover_Sell"
 
+# 安卓端「抛竿 → 提竿」用的两个节点。
+# 安卓客户端上没有任何可用的「鱼咬钩」画面判据 —— base 原来的 Detect_Took_Bait(头顶黄色
+# 感叹号)模板在客户端里根本不存在:整帧搜最高分 0.6 上下(水面纹理噪声,阈值够不着)、
+# ROI 内最高 0.22,咬钩窗口内逐帧复算同样搜不到。于是 Casting_Rod.next 永远失败、
+# on_error 的 Move_Forward 又指回 Casting_Rod,run_task 永不返回、总时长闸门永不生效,
+# 整轮钓鱼挂死(这就是 2026-09-29 那次「钓鱼卡住不动」的根因)。
+# 改为:抛竿后让线在水里待若干秒再点一下提竿,点在咬钩窗口内就进小游戏;点空了游戏会把
+# 线收回,下一轮重新抛。成不成看「小游戏进度条有没有出现」,不再依赖任何咬钩模板。
+_NODE_LINE_IN_WATER = "Fishing_LineInWater"
+_NODE_CAST_PHASES = "Fishing_Cast_Phases"
+
 # 连续没能蓄力到绿的竿数。HoldCastGreenAction 每次调用都会新建 FishingBot,
 # 跨竿的状态只能放模块级。鱼包满是唯一已知会让「环亮但永不变绿」持续发生的原因。
 _no_green_streak = 0
@@ -75,6 +86,14 @@ _TIMING_DEFAULT = {
     "cursor_reset_wait": 0.6,
     "after_cast": 0.2,
     "after_catch": 3.0,
+}
+# 安卓端抛竿/提竿(见 _NODE_CAST_PHASES):phases=每次尝试前让线在水里待的秒数;
+# cast_settle=抛竿动作后等线落水;bar_probe_wait=提竿后等进度条出现;press_ms=提竿的按压毫秒数。
+_CAST_PHASES_DEFAULT = {
+    "phases": [1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 11.0, 13.0, 15.0, 18.0],
+    "cast_settle": 1.2,
+    "bar_probe_wait": 0.6,
+    "press_ms": 0,
 }
 # 策略阈值:攒几条卖一次、单次等待上限(秒)、蓝区预测宽度下限(px)
 _STRATEGY_DEFAULT = {
@@ -239,6 +258,8 @@ class FishingBot:
         # iOS 专属:节点只在 playcover 包里,非该端为 None,相关逻辑整段不参与
         self.cfg_pc_cast = _load_optional_attach(context, _NODE_PC_CAST, _PC_CAST_DEFAULT)
         self.cfg_pc_sell = _load_optional_attach(context, _NODE_PC_SELL, _PC_SELL_DEFAULT)
+        # 抛竿/提竿相位(安卓链路用;iOS 端抛竿走 run_task(Casting_Rod) 的原链,不读它)
+        self.cfg_cast_phases = _load_node_attach(context, _NODE_CAST_PHASES, _CAST_PHASES_DEFAULT)
 
         # 优先级:custom_action_param > 节点 attach > py 内置默认
         self.sell_interval = (
@@ -302,13 +323,16 @@ class FishingBot:
             return False
         return reco_result.hit
 
-    def analyze_progress_bar(self, screenshot: Any):
+    def analyze_progress_bar(self, screenshot: Any, quiet: bool = False):
         """Analyze progress bar using ColorMatch recognitions.
         
         Uses ColorMatch to detect:
         - White cursor position
         - Blue zones
         - Yellow zones
+
+        quiet=True 时不打每帧的分析结果 —— 提竿探测(cast_and_hook)会在一秒内连问好几次
+        「进度条在不在」,那条路径只需要 valid 这一个布尔值。
         """
         result = {"cursor_x": None, "blue_regions": [], "yellow_regions": [], "valid": False}
         
@@ -363,7 +387,8 @@ class FishingBot:
             len(result["blue_regions"]) > 0 or len(result["yellow_regions"]) > 0
         )
 
-        print("Progress bar analysis result:", result)
+        if not quiet:
+            print("Progress bar analysis result:", result)
         return result
 
     def _get_cursor_direction_from_frame(self, frame_count: int) -> int:
@@ -890,20 +915,125 @@ class FishingBot:
             print(f"\n📦 已成功钓到 {self.fish_since_last_sell} 条鱼，触发自动卖鱼")
             self.sell_all_fish()
 
-    def main_loop(self) -> bool:
-        self.fish_count += 1
-        print(f"\n[第 {self.fish_count} 次钓鱼]")
-        
-        # 运行 Casting_Rod pipeline，会自动执行抛竿和检测鱼上钩
-        casting_result = self.context.run_task("Casting_Rod")
+    # ============ 抛竿 / 提竿 ============
+    # 这一段是 2026-09-29 那次「钓鱼卡住不动」的修复核心,两种端走两条路:
+    #   · iOS(PlayCover):Detect_Took_Bait 实测有效,沿用 base 原链 —— 一次 run_task(Casting_Rod)
+    #     就把「蓄力抛竿 → 等感叹号 → 点击提竿」整串跑完,返回即已上钩(见 cast_and_wait_bite_pipeline)。
+    #   · 安卓:客户端里根本没有咬钩提示可用,改为按相位轮询提竿(见 cast_and_hook)。
 
-        # run_task 返回 Optional[TaskDetail]。旧写法 `not casting_result` 把它当 bool,
-        # 再直接取 .nodes[-1].action.success —— 三处都没防护:
-        #   · nodes 是惰性属性,逐个发 IPC 取详情,任一失败即 raise RuntimeError;
-        #   · nodes 可能为空 → IndexError;
-        #   · NodeDetail.action 是 Optional[ActionDetail] → AttributeError。
-        # 这三种恰好都在"用户点了停止导致任务中断"时最容易发生,而异常穿过 ctypes 回调
-        # 只会在 stderr 留一段无前缀的 traceback,GUI 里什么都看不到。
+    def line_in_water(self) -> bool:
+        """抛竿键是否处于「线在水里」态(= 键面是水花图标)。
+
+        节点缺失 / 识别起不来时回落到 False(= 当作可抛竿),宁可多抛一竿也不要卡住。
+        """
+        shot = self.get_screenshot()
+        if shot is None:
+            return False
+        reco = self.context.run_recognition(_NODE_LINE_IN_WATER, shot)
+        if reco is None:
+            print(f"warn: ⚠️ 识别节点 [{_NODE_LINE_IN_WATER}] 未能启动，按「可抛竿」处理")
+            return False
+        return reco.hit
+
+    def cast_once(self) -> bool:
+        """抛竿:走 pipeline 的 Casting_Rod(安卓 = LongPress 100ms)。返回是否成功执行。"""
+        detail = self.context.run_task(_NODE_CAST)
+        if detail is None:
+            print("warn: ⚠️ 抛竿任务未能启动（节点缺失或正在停止）")
+            return False
+        if not detail.status.succeeded:
+            print("warn: ⚠️ 抛竿动作未成功（节点被跳过或任务被中断）")
+            return False
+        return True
+
+    def minigame_bar_on_screen(self) -> bool:
+        """小游戏进度条是否在画面上 —— 上钩成功与否的唯一判据(复用既有颜色识别节点)。"""
+        shot = self.get_screenshot()
+        if shot is None:
+            return False
+        return self.analyze_progress_bar(shot, quiet=True)["valid"]
+
+    def wait_minigame_bar(self, seconds: float) -> bool:
+        """在 seconds 秒内轮询进度条是否出现。"""
+        deadline = time.monotonic() + max(0.0, float(seconds))
+        while self.running and not self.context.tasker.stopping:
+            if self.minigame_bar_on_screen():
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            self.delay(0.15)
+        return False
+
+    def hook_press(self):
+        """提竿:在抛竿键上点一下。press_ms > 0 时按成一次短按(某些设备更稳)。"""
+        press_ms = int(self.cfg_cast_phases.get("press_ms", 0) or 0)
+        if press_ms > 0:
+            self.controller.post_touch_down(int(self.coords.cast_rod[0]), int(self.coords.cast_rod[1]), 0).wait()
+            self.delay(press_ms / 1000.0)
+            self.controller.post_touch_up(0).wait()
+        else:
+            self.tap(*self.coords.cast_rod)
+
+    def cast_and_hook(self) -> bool:
+        """安卓端:抛竿之后按相位轮询提竿,直到小游戏进度条出现。
+
+        为什么要轮询而不是「等一个咬钩判据」:安卓客户端没有可用的咬钩画面判据 ——
+        原来的 Detect_Took_Bait 模板(头顶黄色感叹号)在本机整帧搜最高分只有 0.6 上下(水面
+        纹理噪声)、ROI 内最高 0.22,咬钩窗口内逐帧复算同样搜不到。线在水里时点一下抛竿键,
+        点在咬钩窗口内 = 上钩进小游戏,点空了 = 游戏把线收回(键面回到浮标态)。
+
+        所以每一轮:确认线在水里(不在就抛竿)→ 等 phases[i] 秒 → 点一下 →
+        看进度条有没有出现。没出现就当作「这一下把线收回来了」,下一相位重新抛。
+        """
+        phases = list(self.cfg_cast_phases.get("phases") or _CAST_PHASES_DEFAULT["phases"])
+        if not phases:
+            phases = list(_CAST_PHASES_DEFAULT["phases"])
+        settle = float(self.cfg_cast_phases.get("cast_settle", _CAST_PHASES_DEFAULT["cast_settle"]))
+        probe = float(self.cfg_cast_phases.get("bar_probe_wait", _CAST_PHASES_DEFAULT["bar_probe_wait"]))
+        print(f"  抛竿/提竿轮询: {len(phases)} 个相位 {phases}")
+
+        for i, phase in enumerate(phases):
+            if not (self.running and not self.context.tasker.stopping):
+                return False
+            if self.line_in_water():
+                print(f"    · 相位 {phase}s:线已在水里,直接等")
+            else:
+                if not self.cast_once():
+                    return False
+                if not self.wait_line_in_water(settle):
+                    print("    · 抛竿后没等到「线在水里」,仍按相位继续")
+            self.delay(float(phase))
+            self.hook_press()
+            if self.wait_minigame_bar(probe):
+                print(f"  🎣 第 {i + 1} 次提竿上钩(相位 {phase}s)")
+                return True
+            print(f"    · 第 {i + 1} 次提竿未上钩(相位 {phase}s),线已收回,下一相位重抛")
+        print("  ❌ 所有相位都没能上钩")
+        return False
+
+    def wait_line_in_water(self, seconds: float) -> bool:
+        """抛竿后等「线在水里」这个识别出来(抛竿动作到线真正落水有延迟)。"""
+        deadline = time.monotonic() + max(0.0, float(seconds))
+        while self.running and not self.context.tasker.stopping:
+            if self.line_in_water():
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            self.delay(0.2)
+        return False
+
+    def cast_and_wait_bite_pipeline(self) -> bool:
+        """iOS 端:一次 run_task(Casting_Rod) 跑完「蓄力抛竿 → 等感叹号 → 点击提竿」。
+
+        run_task 返回 Optional[TaskDetail]。旧写法 `not casting_result` 把它当 bool,
+        再直接取 .nodes[-1].action.success —— 三处都没防护:
+          · nodes 是惰性属性,逐个发 IPC 取详情,任一失败即 raise RuntimeError;
+          · nodes 可能为空 → IndexError;
+          · NodeDetail.action 是 Optional[ActionDetail] → AttributeError。
+        这三种恰好都在"用户点了停止导致任务中断"时最容易发生,而异常穿过 ctypes 回调
+        只会在 stderr 留一段无前缀的 traceback,GUI 里什么都看不到。
+        """
+        casting_result = self.context.run_task(_NODE_CAST)
         if casting_result is None:
             print("warn: ⚠️ 抛竿任务未能启动（节点缺失或正在停止）")
             return False
@@ -919,7 +1049,20 @@ class FishingBot:
         if last_action is None or not last_action.success:
             print("  等待鱼上钩超时或未检测到，重试")
             return False
-        
+        return True
+
+    def main_loop(self) -> bool:
+        self.fish_count += 1
+        print(f"\n[第 {self.fish_count} 次钓鱼]")
+
+        # cfg_pc_cast 非 None = 当前是 iOS 资源包(判据与 ensure_castable 同源)
+        if self.cfg_pc_cast is not None:
+            hooked = self.cast_and_wait_bite_pipeline()
+        else:
+            hooked = self.cast_and_hook()
+        if not hooked:
+            return False
+
         print("  鱼上钩! 进入小游戏...")
         self.delay(self.timing.after_cast)
 

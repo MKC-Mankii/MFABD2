@@ -1,18 +1,13 @@
 {
     "Casting_Rod": {
+        "desc": "【抛竿】只负责「按一下抛竿键」这一件事,不接 next / on_error —— 由 agent 用 run_task 调,返回即抛竿动作完成。原来这里 next=[Detect_Took_Bait]、on_error=[Move_Forward](而 Move_Forward.next 又指回本节点),构成一个无上限自环:安卓客户端上 Detect_Took_Bait 的模板(头顶黄色感叹号)根本不存在,next 永远失败 → on_error → Move_Forward → 又回到本节点……run_task 永不返回、agent 的总时长闸门永不生效,整轮钓鱼挂死(详见 docs/zh_cn/钓鱼模块开发说明.md 与 LOCAL_CHANGES.md)。iOS 端仍需要这条链,已在 playcover 覆盖层里补回 next/on_error。",
         "action": "LongPress",
         "target": [
             1130,
             570
         ],
         "duration": 100,
-        "rate_limit": 800,
-        "next": [
-            "Detect_Took_Bait"
-        ],
-        "on_error": [
-            "Move_Forward"
-        ]
+        "rate_limit": 800
     },
     "Custom_Fishing_Task": {
         "action": "Custom",
@@ -41,6 +36,27 @@
             "cursor_reset_wait": 0.6,
             "after_cast": 0.2,
             "after_catch": 3.0
+        }
+    },
+    "Fishing_Cast_Phases": {
+        "desc": "【钓鱼 0/4·抛竿提竿·安卓专调】安卓端「抛竿→提竿」不再依赖 Detect_Took_Bait(该模板在安卓客户端不存在,见 Casting_Rod.desc),改为按相位轮询:抛竿后让线在水里待 phases 里第 i 个秒数,再点一下抛竿键提竿;点在咬钩窗口内就进小游戏,点空了游戏会把线收回,下一轮重新抛竿。agent 每轮从 phases[0] 起按序试一遍,命中即停。phases=各次尝试的等待秒数(列表);cast_settle=抛竿动作后等线落水的秒数;bar_probe_wait=提竿后等进度条出现的秒数;press_ms=提竿那一下的按压毫秒数(0 = 瞬时点击)。【调参】整轮都上不了钩→把 phases 铺得更密(步长 1~1.5s);总在固定相位上钩→可把该相位提前、删掉明显白跑的长相位以提速。iOS 端走 base 原链(Detect_Took_Bait 有效),本节点不参与。",
+        "enabled": false,
+        "attach": {
+            "phases": [
+                1.5,
+                3.0,
+                4.5,
+                6.0,
+                7.5,
+                9.0,
+                11.0,
+                13.0,
+                15.0,
+                18.0
+            ],
+            "cast_settle": 1.2,
+            "bar_probe_wait": 0.6,
+            "press_ms": 0
         }
     },
     "Fishing_Minigame_Strategy": {
@@ -175,6 +191,7 @@
         "count": 10
     },
     "Detect_Took_Bait": {
+        "desc": "【已停用·仅 iOS 链在用】原「鱼上钩(头顶黄色感叹号)」判据。安卓客户端上该模板不存在 —— 实测整帧搜到的最高分只有 0.6 上下(水面纹理噪声,阈值 0.6 也够不着),ROI 内最高仅 0.22,并且咬钩窗口内逐帧复算同样搜不到。这正是安卓端钓鱼挂死的根因(见 Casting_Rod.desc)。base 的安卓链路已不再引用本节点;playcover 覆盖层把 Casting_Rod 的 next 指回这里,继续用 iOS 上实测有效的这条判据。",
         "recognition": "TemplateMatch",
         "roi": [
             626,
@@ -206,6 +223,20 @@
         "next": [
             "Fishing_Start"
         ]
+    },
+    "Fishing_LineInWater": {
+        "desc": "[识别]抛竿键处于「线在水里」态(键面是水花图标,此时点一下是收线)。与 Fishing_Already_Setsail(键面是浮标+鱼钩=可抛竿)正好互补,agent 用这一对判「要不要抛竿」。模板与 playcover 包的 Fish/Reelin_playcover.png 是同一张图,但 base 必须自带一份 —— playcover 包的图在安卓资源组合里取不到。安卓实机实测:线在水里 0.939/0.935,可抛竿态 0.179~0.196,小游戏态 0.182,判别很干净。",
+        "recognition": "TemplateMatch",
+        "roi": [
+            1057,
+            483,
+            162,
+            175
+        ],
+        "template": [
+            "Fish/Reelin.png"
+        ],
+        "green_mask": true
     },
     "Fishing_BusinReward": {
         "desc": "识别点击捕网",
@@ -498,6 +529,7 @@
         ]
     },
     "Move_Forward": {
+        "desc": "【已停用】原来挂在 Casting_Rod.on_error 上:抛竿后 6 秒内没等到「感叹号」就向下滑一下(摇杆往前走一步)再抛。实测这两个动作是互害的 —— 走路会把已经抛出去的线收回、镜头也会跟着转,而它又指回 Casting_Rod 形成自环,把 run_task 卡住。安卓链路已不再引用;playcover 覆盖层保留了 iOS 原有的 next/on_error。",
         "action": "Swipe",
         "begin": [
             230,
@@ -507,10 +539,7 @@
             230,
             620
         ],
-        "duration": 1000,
-        "next": [
-            "Casting_Rod"
-        ]
+        "duration": 1000
     },
     "Reco_Minigame_Total_Time": {
         "recognition": "OCR",
