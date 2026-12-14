@@ -72,6 +72,21 @@ class SharedOcrPatterns(unittest.TestCase):
         for name, texts in samples.items():
             self.assert_examples(name, texts)
 
+    def test_quickmove_menu_ignores_recruit_notification(self):
+        """暗黑神殿顶部常驻「招募 所有酒馆客人招募完毕」不得被当成快速移动菜单仍开着。
+
+        2026-12-13 S18 救赎回程卡死：Rec_QuickMove_Menu 旧的子串「酒[馆館]」命中该通知，
+        使 Rec_QuickMove_Ready 的 NotRecognition(Menu) 恒不成立，人已到旅馆区却判不出到达，
+        每轮空转 28 秒后按失败退列表、整卡采不完。改成整行锚定后：列表里独立成行的
+        「旅馆/酒馆/旅館/酒館」仍要命中（否则菜单真开着时会误判到达），通知句不再命中。
+        PC 只覆盖 roi、expected 继承 base，两端行为须一致。
+        """
+        self.assert_examples(
+            'Rec_QuickMove_Menu',
+            positive=('旅馆', '酒馆', '旅館', '酒館', '艾琳', '探索告示板', '狩獵場'),
+            negative=('招募', '所有酒馆客人招募完毕', '所有酒館客人招募完畢', '招募情况'),
+        )
+
     def test_existing_pc_wording_is_shared_verbatim(self):
         # PC 原文里截短的词、混写的词都是实际可命中的形态，下放时不改写成数据库全文。
         cases = {
