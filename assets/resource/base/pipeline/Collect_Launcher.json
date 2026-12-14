@@ -2363,12 +2363,13 @@
         ]
     },
     "Collect_Pack_Story_18": {
-        "desc": "在已定位的当前卡框内查询身份；进入只看探针与运行态启用，不再读取完成存档或重复查徽章。",
+        "desc": "在已定位的当前卡框内查询身份；进入只看探针与运行态启用，不再读取完成存档或重复查徽章。Q_sp18_ingame 是「游戏中」覆盖态备用模板：本卡回阵失败（QM 快速移动未确认 / CTOB 空转）后会以未写完成标记退列表，游戏随即把卡18标成「游戏中」，黄色播放按钮盖住卡面主图，原模板分从 0.99 掉到 0.53（<0.85）→ 身份认不出 → 扫描触底 → 整类提前结束，卡18连带同页卡19都采不到（2026-12-13 实机）。覆盖态模板取同框下段未被播放按钮遮挡的画面，实测对卡18=1.0、对卡19=0.05，可解开死锁；原模板作首选，覆盖态才靠备选取中。PC 端待补 _PC 覆盖态图。",
         "max_hit": 3,
         "recognition": "TemplateMatch",
         "roi": "[Anchor]PackFrame_Loc",
         "template": [
-            "Cartridges/Q_sp18.png"
+            "Cartridges/Q_sp18.png",
+            "Cartridges/Q_sp18_ingame.png"
         ],
         "threshold": 0.85,
         "pre_delay": 0,
@@ -2656,12 +2657,13 @@
         ]
     },
     "Collect_Pack_Character_7": {
-        "desc": "在已定位的当前卡框内查询身份；进入只看探针与运行态启用，不再读取完成存档或重复查徽章。",
+        "desc": "在已定位的当前卡框内查询身份；进入只看探针与运行态启用，不再读取完成存档或重复查徽章。Q_cp7_new 是 12-03 游戏更新后的现行卡面（双人角色图）：旧模板 Q_cp7.png 是金发蓝衣女孩，2026-12-13 实机全图最高仅 0.409、认不出本卡，导致「合约之战」本周一直可跑却采不到。新模板取 12-13 实机卡面角色主体（框 [260,573,29,47]，与历史命中框同位），实测对自身卡面=1.0、对旧模板=0.154、对卡18=0.004；两模板并存兼容不同客户端版本。PC 端待补 _PC 现行卡面图。",
         "max_hit": 3,
         "recognition": "TemplateMatch",
         "roi": "[Anchor]PackFrame_Loc",
         "template": [
-            "Cartridges/Q_cp7.png"
+            "Cartridges/Q_cp7.png",
+            "Cartridges/Q_cp7_new.png"
         ],
         "pre_delay": 0,
         "action": "Custom",
