@@ -94,7 +94,13 @@ _CAST_PHASES_DEFAULT = {
     "cast_settle": 1.2,
     "bar_probe_wait": 0.6,
     "press_ms": 0,
+    # 进场/没咬钩后「往前挪一步」:每钓完一轮(没上钩)或开钓前走一次,避免站在船/龟背
+    # 中央把线抛不到水里。坐标取自 Move_Forward 节点(begin/end/duration),这里只留时长兜底。
+    "move_step_ms": 1000,
+    "move_step_cooldown": 0.6,
 }
+# 走位动作的节点:坐标/时长从它读,保持唯一出处(见 move_forward)。
+_NODE_MOVE_FORWARD = "Move_Forward"
 # 策略阈值:攒几条卖一次、单次等待上限(秒)、蓝区预测宽度下限(px)
 _STRATEGY_DEFAULT = {
     "sell_interval": 30,
@@ -946,6 +952,31 @@ class FishingBot:
             return False
         return True
 
+    def move_forward(self):
+        """往前挪一步(左下摇杆),让角色从船/龟背中央走到能抛竿的边缘。
+
+        这是旧链 Move_Forward 的动作,坐标/时长从该节点读(begin/end/duration),
+        不另设参数,避免与识别 ROI 漂移。原本语义:没咬钩 → 挪一步 → 再抛;
+        现在安卓相位链把它加在「开钓前」和「一轮没上钩后」,否则角色站中央,
+        线抛不进水里(日志表现为反复「没等到线在水里」、所有相位落空)。
+        节点缺失时回落到项目基准 1280x720 的旧值 [230,580]→[230,620]/1000ms。
+        """
+        begin = _node_field(self.context, _NODE_MOVE_FORWARD, "begin", [230, 580])
+        end = _node_field(self.context, _NODE_MOVE_FORWARD, "end", [230, 620])
+        duration = _node_field(
+            self.context, _NODE_MOVE_FORWARD, "duration",
+            int(self.cfg_cast_phases.get("move_step_ms", 1000)),
+        )
+        try:
+            x0, y0 = int(begin[0]), int(begin[1])
+            x1, y1 = int(end[0]), int(end[1])
+            ms = int(duration)
+        except (TypeError, ValueError, IndexError):
+            x0, y0, x1, y1, ms = 230, 580, 230, 620, 1000
+        print(f"  🚶 往前挪一步: ({x0},{y0})→({x1},{y1}) {ms}ms")
+        self.swipe(x0, y0, x1, y1, ms)
+        self.delay(float(self.cfg_cast_phases.get("move_step_cooldown", 0.6)))
+
     def minigame_bar_on_screen(self) -> bool:
         """小游戏进度条是否在画面上 —— 上钩成功与否的唯一判据(复用既有颜色识别节点)。"""
         shot = self.get_screenshot()
@@ -991,6 +1022,9 @@ class FishingBot:
         settle = float(self.cfg_cast_phases.get("cast_settle", _CAST_PHASES_DEFAULT["cast_settle"]))
         probe = float(self.cfg_cast_phases.get("bar_probe_wait", _CAST_PHASES_DEFAULT["bar_probe_wait"]))
         print(f"  抛竿/提竿轮询: {len(phases)} 个相位 {phases}")
+        # 进场先往前挪一步:从船/龟背中央走到边缘,否则线抛不进水里。
+        # (旧链 Move_Forward 的语义;iOS 端不走本函数,不受影响。)
+        self.move_forward()
 
         for i, phase in enumerate(phases):
             if not (self.running and not self.context.tasker.stopping):
@@ -1009,6 +1043,8 @@ class FishingBot:
                 return True
             print(f"    · 第 {i + 1} 次提竿未上钩(相位 {phase}s),线已收回,下一相位重抛")
         print("  ❌ 所有相位都没能上钩")
+        # 一整轮都没上钩:按旧链 NoBite 的语义往前挪一步,改变站位再钓(下一轮 main_loop 会重进本函数)。
+        self.move_forward()
         return False
 
     def wait_line_in_water(self, seconds: float) -> bool:
