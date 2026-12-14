@@ -2254,7 +2254,6 @@
                     },
                     "option": [
                         "购买收藏扫描（每周|每次）",
-                        "收藏未核实仍继续购买",
                         "自定义卡带采购"
                     ]
                 },
@@ -2292,15 +2291,19 @@
                 }
             ]
         },
-        "收藏未核实仍继续购买": {
-            "type": "switch",
-            "label": "收藏未核实仍继续购买",
-            "description": "开启：名单读取或收藏核对未完成时，仍尝试购买游戏当前收藏，可能买入旧收藏或本次已完成部分调整后的商品。<br>关闭：收藏未核实则跳过本轮常规购买，继续后续阶段。<br>此设置只影响②常规采购，不改变③补买预算等条件。",
-            "default_case": "Yes",
+        "购买收藏扫描（每周|每次）": {
+            "type": "select",
+            "label": "购买收藏扫描 / 直接购买",
+            "default_case": "No",
+            "description": "<b>每周</b>（默认）：每周自动核对并更新一次商店收藏，名单变化时也会更新。<br><b>每次</b>：每次运行都重新核对收藏，较慢。<br><b>不扫描直接购买</b>：跳过周检与逐卡收藏核对，直接按游戏当前收藏一键购买；名单或收藏变化不会被自动调整，需要时请切回「每周」。",
             "cases": [
                 {
                     "name": "Yes",
+                    "label": "每次重新核对",
                     "pipeline_override": {
+                        "Arbitrage_Buy_CheckCycle": {
+                            "recognition": "DirectHit"
+                        },
                         "Arbitrage_Buy_CurrentFavorites": {
                             "enabled": true
                         }
@@ -2308,31 +2311,30 @@
                 },
                 {
                     "name": "No",
+                    "label": "每周核对一次（默认）",
                     "pipeline_override": {
                         "Arbitrage_Buy_CurrentFavorites": {
-                            "enabled": false
-                        }
-                    }
-                }
-            ]
-        },
-        "购买收藏扫描（每周|每次）": {
-            "label": "每次重新扫描购买收藏",
-            "type": "switch",
-            "default_case": "No",
-            "description": "关闭：每周更新收藏；开启：每次更新。名单变化或首次运行时，下次仍会更新受影响卡带。",
-            "cases": [
-                {
-                    "name": "Yes",
-                    "pipeline_override": {
-                        "Arbitrage_Buy_CheckCycle": {
-                            "recognition": "DirectHit"
+                            "enabled": true
                         }
                     }
                 },
                 {
-                    "name": "No",
-                    "pipeline_override": {}
+                    "name": "SkipScan",
+                    "label": "不扫描，直接购买当前收藏",
+                    "pipeline_override": {
+                        "Arbitrage_Buy_CheckCycle_Entry": {
+                            "enabled": false
+                        },
+                        "Arbitrage_Buy_ToSelect": {
+                            "enabled": false
+                        },
+                        "Arbitrage_Buy_SkipSelect": {
+                            "action": "DoNothing"
+                        },
+                        "Arbitrage_Buy_CurrentFavorites": {
+                            "enabled": true
+                        }
+                    }
                 }
             ]
         },
