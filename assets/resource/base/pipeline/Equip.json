@@ -20,15 +20,30 @@
         "post_delay": 0,
         "next": [
             "Equip_Skill_Call",
-            "[JumpBack]Global_ToSandBox"
+            "[JumpBack]Global_ToSandBox",
+            "Equip_SkillGate_Stuck"
         ],
         "focus": "EM.锻造开始"
     },
+    "Equip_SkillGate_Stuck": {
+        "desc": "★2026-12-16 本地: 装备日常入口两腿都走不通(既认不到第3组图钉/冲刺按钮,回箱庭又因 inverse 判定已在箱庭)时的兜底。原来这里是 NextList.Failed 空转约20秒后整任务假成功、零动作——装备制作/精炼都没跑,通行证对应任务领不到。现在明确 StopTask(只停本任务,队列后续照跑)并红字提示,别再悄悄漏做。",
+        "action": "StopTask",
+        "focus": {
+            "start": [
+                "[color:red][WRN] 装备制作&炼制：箱庭里认不到技能栏（第3组图钉与冲刺按钮都不命中），已停止本任务，队列后面照跑。请看一眼游戏画面：技能栏是否被展开/被活动 UI 挡住。[/color]"
+            ],
+            "toast": [
+                "装备日常未执行",
+                "技能栏识别失败，已停止本任务"
+            ]
+        }
+    },
     "Equip_Skill_Call": {
-        "desc": "第3页技能点击",
+        "desc": "第3页技能点击 | ★2026-12-16 本地: any_of 增 Rec_SandBox_Run_Tpl。原只认第3组图钉(pin.png),12-16 技能盘处于展开态(显示镐/斧/手等技能、没有编号图钉)时模板只有 0.477<0.7 → 本节点不命中;兜底 [JumpBack]Global_ToSandBox 又因 inverse 在箱庭被反转成失败 → 两条腿全废、空转20秒后假成功零动作。Run 按钮与 Setup_SetSkill_Switch/Per 这些同类节点一样,是『人在箱庭』的可靠信号;命中后交给 next 的 Equip_Skill OCR / Setup_SetSkill_Per 安放技能继续。",
         "recognition": "Or",
         "any_of": [
-            "Rec_SandBox_Pin3_Tpl"
+            "Rec_SandBox_Pin3_Tpl",
+            "Rec_SandBox_Run_Tpl"
         ],
         "anchor": {
             "SetSkill": "Equip_Skill",
